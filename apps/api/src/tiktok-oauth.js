@@ -7,7 +7,7 @@ const TIKTOK_TOKEN_URL = "https://open.tiktokapis.com/v2/oauth/token/";
 const REDIRECT_DEFAULT = "http://localhost:3000/api/tiktok/oauth/callback";
 
 function base64url(buffer) {
-  return buffer.toString("base64").replace(/=/g, "").replace(/\\+/g, "-").replace(/\\//g, "_");
+  return buffer.toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
 function encryptTokens(tokens, key) {
   const iv = randomBytes(12);
