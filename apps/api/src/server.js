@@ -6,6 +6,7 @@ import { createStorageCleanupScheduler } from "./storage-scheduler.js";
 import { createAlertManager } from "./alerts.js";
 import { createOperationsManager } from "./operations-manager.js";
 import { createClipEngineRegistry } from "./clip-engine-registry.js";
+import { createTikTokOAuth } from "./tiktok-oauth.js";
 
 const JSON_LIMIT_BYTES = 1024 * 1024;
 
@@ -60,6 +61,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
   const alerts = database ? createAlertManager({ database }) : null;
   const operationsManager = database ? createOperationsManager({ database, alerts }) : null;
   const clipEngineRegistry = database ? createClipEngineRegistry({ database }) : null;
+  const tiktokOAuth = createTikTokOAuth({ database, env });
   const cleanupScheduler = storage ? createStorageCleanupScheduler({
     storage, database,
     enabled: env.STORAGE_CLEANUP_SCHEDULER_ENABLED === "true",
@@ -100,6 +102,21 @@ export function createAppServer({ env = process.env, database = null } = {}) {
           database: databaseStatus,
           timestamp: new Date().toISOString()
         });
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/tiktok/oauth/start") {
+        await tiktokOAuth.start(response);
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/tiktok/oauth/callback") {
+        await tiktokOAuth.callback(request.url, response);
+        return;
+      }
+
+      if (request.method === "GET" && url.pathname === "/api/tiktok/status") {
+        send(response, 200, { tiktok: await tiktokOAuth.status() });
         return;
       }
 
