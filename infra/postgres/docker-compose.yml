@@ -56,6 +56,8 @@ services:
       - /migrations/009_tiktok_oauth.sql
       - -f
       - /migrations/010_tiktok_upload_tracking.sql
+      - -f
+      - /migrations/011_tiktok_upload_status.sql
 
   api:
     build:
