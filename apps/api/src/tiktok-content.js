@@ -134,6 +134,13 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
           !uploadUrl || typeof uploadUrl !== "string" || uploadUrl.length > 2048) {
         throw Object.assign(new Error("O TikTok retornou dados incompletos para o envio."), { statusCode: 502 });
       }
+      // Persiste o identificador assim que o TikTok aceita a inicialização.
+      // Se a transferência do arquivo falhar, ainda será possível consultar o status
+      // e evitar uma reserva sem identificador que ocupe uma vaga indefinidamente.
+      await database.query(
+        "UPDATE tiktok_uploads SET publish_id=$2,updated_at=now() WHERE id=$1::uuid",
+        [reservationId, publishId]
+      );
       const parsedUpload = new URL(uploadUrl);
       if (parsedUpload.protocol !== "https:" || parsedUpload.hostname !== "open-upload.tiktokapis.com") {
         throw Object.assign(new Error("O TikTok retornou um endereço de envio inesperado."), { statusCode: 502 });
