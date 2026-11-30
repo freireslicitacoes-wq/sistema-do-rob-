@@ -116,7 +116,6 @@ export function createClipWorker({
         heartbeatInProgress = false;
       }
     }, Math.max(1000, Math.floor(leaseSeconds * 1000 / 3)));
-    heartbeatTimer.unref?.();
 
     try {
       const outcome = await engine.run({
