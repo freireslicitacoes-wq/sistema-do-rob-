@@ -25,7 +25,7 @@ test("alert refresh upserts active alerts and resolves alerts no longer present"
   const statements=[];
   const database={query:async(sql,values)=>{
     statements.push({sql,values});
-    if(sql.includes("FROM storage_policies"))return {rows:[{imports_paused:false}]};
+    if(sql.includes("FROM storage_policies"))return {rows:[{imports_paused:true,pause_reason:"high_watermark",min_free_bytes:"1024"}]};
     return {rows:[]};
   }};
   const manager=createAlertManager({database});
