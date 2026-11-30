@@ -141,3 +141,42 @@ test("TikTok inbox upload blocks duplicate asset within 24 hours", async () => {
     await rm(directory, { recursive: true, force: true });
   }
 });
+
+
+test("TikTok completed inbox upload releases an active pending slot", async () => {
+  const originalFetch = globalThis.fetch;
+  const updates = [];
+  globalThis.fetch = async (url, options) => {
+    assert.equal(String(url), "https://open.tiktokapis.com/v2/post/publish/status/fetch/");
+    assert.equal(JSON.parse(options.body).publish_id, "publish-123");
+    return new Response(JSON.stringify({
+      data: { status: "PUBLISH_COMPLETE" },
+      error: { code: "ok" }
+    }), { status: 200 });
+  };
+  const database = { query: async (sql, params) => {
+    if (sql.includes("SELECT id, open_id, publish_id, status FROM tiktok_uploads")) {
+      return { rows: [{ id: "upload-123", open_id: "account-123", publish_id: "publish-123", status: "uploaded_to_inbox" }] };
+    }
+    if (sql.includes("UPDATE tiktok_uploads SET status=$2")) {
+      updates.push(params);
+      return { rows: [] };
+    }
+    return { rows: [] };
+  } };
+  try {
+    const service = createTikTokContent({
+      database,
+      oauth: { configured: true, getAccessToken: async (openId) => {
+        assert.equal(openId, "account-123");
+        return "test-token";
+      } }
+    });
+    const result = await service.refreshUploadStatus("upload-123");
+    assert.equal(result.status, "completed");
+    assert.equal(result.tiktok_status, "PUBLISH_COMPLETE");
+    assert.equal(updates[0][1], "completed");
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
