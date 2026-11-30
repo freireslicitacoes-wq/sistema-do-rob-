@@ -151,6 +151,51 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         return;
       }
 
+      if (request.method === "GET" && url.pathname === "/api/clip-jobs") {
+        const result = await database.query(
+          `SELECT j.id, j.source_asset_id, ma.original_name, j.status,
+                  j.primary_engine, j.fallback_engine, j.active_engine,
+                  j.max_clips, j.min_score, j.last_error, j.created_at,
+                  j.started_at, j.finished_at
+             FROM clip_jobs j
+             JOIN media_assets ma ON ma.id = j.source_asset_id
+            ORDER BY j.created_at DESC
+            LIMIT 100`
+        );
+        send(response, 200, { items: result.rows });
+        return;
+      }
+
+      if (request.method === "POST" && url.pathname === "/api/clip-jobs") {
+        const body = await readJson(request);
+        const assetId = requiredString(body.media_asset_id, "media_asset_id", 36);
+        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(assetId)) {
+          send(response, 400, { error: "invalid_media_asset_id", message: "Identificador do vídeo inválido." });
+          return;
+        }
+        const maxClips = body.max_clips === undefined ? 5 : body.max_clips;
+        const minScore = body.min_score === undefined ? 8 : body.min_score;
+        if (!Number.isInteger(maxClips) || maxClips < 1 || maxClips > 50 ||
+            typeof minScore !== "number" || !Number.isFinite(minScore) || minScore < 0 || minScore > 10) {
+          send(response, 400, { error: "invalid_clip_options", message: "Informe de 1 a 50 cortes e uma pontuação mínima entre 0 e 10." });
+          return;
+        }
+        const result = await database.query(
+          `INSERT INTO clip_jobs (source_asset_id, max_clips, min_score)
+           SELECT id, $2, $3 FROM media_assets WHERE id = $1::uuid
+           RETURNING id, source_asset_id, status, primary_engine, fallback_engine,
+                     max_clips, min_score, created_at`,
+          [assetId, maxClips, minScore]
+        );
+        if (!result.rows.length) {
+          send(response, 404, { error: "media_asset_not_found", message: "Vídeo não encontrado na biblioteca." });
+          return;
+        }
+        send(response, 201, { item: result.rows[0], message: "Trabalho adicionado à fila. O processamento depende da instalação e ativação do motor de cortes." });
+        return;
+      }
+
+
       if (request.method === "GET" && url.pathname === "/api/manager/history") {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
         send(response,200,{items:await operationsManager.history(limit)});
