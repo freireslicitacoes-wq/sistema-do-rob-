@@ -191,10 +191,25 @@ export function createAppServer({ env = process.env, database = null } = {}) {
           send(response, 404, { error: "media_asset_not_found", message: "Vídeo não encontrado na biblioteca." });
           return;
         }
-        send(response, 201, { item: result.rows[0], message: "Trabalho adicionado à fila. O processamento depende da instalação e ativação do motor de cortes." });
+        send(response, 202, { job: result.rows[0], message: "Trabalho adicionado à fila. O processamento depende da instalação e ativação do motor de cortes." });
         return;
       }
 
+      const cancelClipJobMatch = url.pathname.match(/^\\/api\\/clip-jobs\\/([0-9a-f-]{36})\\/cancel$/i);
+      if (request.method === "POST" && cancelClipJobMatch) {
+        const result = await database.query(
+          `UPDATE clip_jobs SET status = 'cancelled', updated_at = now()
+            WHERE id = $1::uuid AND status = 'queued'
+            RETURNING id, status`,
+          [cancelClipJobMatch[1]]
+        );
+        if (!result.rows.length) {
+          send(response, 409, { error: "clip_job_not_cancellable", message: "Este trabalho não está mais aguardando na fila." });
+          return;
+        }
+        send(response, 200, { job: result.rows[0] });
+        return;
+      }
 
       if (request.method === "GET" && url.pathname === "/api/manager/history") {
         const limit = Math.min(100, Math.max(1, Number(url.searchParams.get("limit") || 20)));
