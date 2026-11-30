@@ -185,5 +185,40 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
       throw error;
     }
   }
-  return { uploadDraft };
+  async function refreshUploadStatus(uploadId) {
+    if (!oauth?.configured) throw Object.assign(new Error("Conecte uma conta TikTok antes de consultar os envios."), { statusCode: 409 });
+    const found = await database.query(
+      `SELECT id, open_id, publish_id, status FROM tiktok_uploads WHERE id=$1::uuid LIMIT 1`,
+      [uploadId]
+    );
+    const upload = found.rows[0];
+    if (!upload) throw Object.assign(new Error("Envio não encontrado."), { statusCode: 404 });
+    if (!upload.publish_id) return { id: upload.id, status: upload.status, tiktok_status: "PROCESSING_UPLOAD" };
+    const token = await oauth.getAccessToken(upload.open_id);
+    const response = await fetch("https://open.tiktokapis.com/v2/post/publish/status/fetch/", {
+      method: "POST",
+      headers: { authorization: "Bearer " + token, "content-type": "application/json; charset=UTF-8" },
+      body: JSON.stringify({ publish_id: upload.publish_id }),
+      signal: AbortSignal.timeout(30000)
+    });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok || (payload.error?.code && payload.error.code !== "ok")) {
+      const error = new Error("Não foi possível consultar o status no TikTok. Código: " + String(payload.error?.code || response.status));
+      error.statusCode = response.status === 429 ? 429 : response.status >= 500 ? 502 : 422;
+      throw error;
+    }
+    const tiktokStatus = payload.data?.status;
+    if (typeof tiktokStatus !== "string") throw Object.assign(new Error("O TikTok não retornou um status válido."), { statusCode: 502 });
+    let status = upload.status;
+    if (tiktokStatus === "PUBLISH_COMPLETE") status = "completed";
+    else if (tiktokStatus === "FAILED") status = "failed";
+    else if (["SEND_TO_USER_INBOX", "PROCESSING_UPLOAD"].includes(tiktokStatus)) status = "uploaded_to_inbox";
+    await database.query(
+      "UPDATE tiktok_uploads SET status=$2, tiktok_status=$3, updated_at=now() WHERE id=$1::uuid",
+      [upload.id, status, tiktokStatus]
+    );
+    return { id: upload.id, publish_id: upload.publish_id, status, tiktok_status: tiktokStatus };
+  }
+
+  return { uploadDraft, refreshUploadStatus };
 }
