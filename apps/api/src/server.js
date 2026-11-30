@@ -7,6 +7,7 @@ import { createAlertManager } from "./alerts.js";
 import { createOperationsManager } from "./operations-manager.js";
 import { createClipEngineRegistry } from "./clip-engine-registry.js";
 import { createTikTokOAuth } from "./tiktok-oauth.js";
+import { createTikTokContent } from "./tiktok-content.js";
 
 const JSON_LIMIT_BYTES = 1024 * 1024;
 
@@ -62,6 +63,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
   const operationsManager = database ? createOperationsManager({ database, alerts }) : null;
   const clipEngineRegistry = database ? createClipEngineRegistry({ database }) : null;
   const tiktokOAuth = createTikTokOAuth({ database, env });
+  const tiktokContent = createTikTokContent({ database, oauth: tiktokOAuth, directory: env.MEDIA_STORAGE_DIR || "./var/media" });
   const cleanupScheduler = storage ? createStorageCleanupScheduler({
     storage, database,
     enabled: env.STORAGE_CLEANUP_SCHEDULER_ENABLED === "true",
@@ -117,6 +119,13 @@ export function createAppServer({ env = process.env, database = null } = {}) {
 
       if (request.method === "GET" && url.pathname === "/api/tiktok/status") {
         send(response, 200, { tiktok: await tiktokOAuth.status() });
+        return;
+      }
+
+      const tiktokUploadMatch = url.pathname.match(/^\\/api\\/tiktok\\/assets\\/([0-9a-f-]{36})\\/upload-draft$/i);
+      if (request.method === "POST" && tiktokUploadMatch) {
+        const result = await tiktokContent.uploadDraft(tiktokUploadMatch[1]);
+        send(response, 200, { upload: result });
         return;
       }
 
