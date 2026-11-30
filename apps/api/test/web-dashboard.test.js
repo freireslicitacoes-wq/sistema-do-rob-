@@ -1,0 +1,18 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { fileURLToPath } from "node:url";
+import { dirname, join } from "node:path";
+
+test("web dashboard has valid JavaScript and all new external-link controls", async () => {
+  const root = dirname(fileURLToPath(import.meta.url));
+  const html = await readFile(join(root, "../../web/index.html"), "utf8");
+  const script = html.match(/<script>([\s\S]*?)<\/script>/i)?.[1];
+  assert.ok(script, "dashboard script should exist");
+  assert.doesNotThrow(() => new Function(script), "dashboard JavaScript should parse");
+  for (const id of ["externalForm", "externalUrl", "externalAuthorized", "externalButton", "clipJobsPanel", "clipJobsList", "refreshClipJobs"]) {
+    assert.match(html, new RegExp(`id=["']${id}["']`), `missing dashboard element: ${id}`);
+  }
+  assert.match(script, /\/api\/media-assets\/import-external-url/);
+  assert.match(script, /\/api\/clip-jobs/);
+});
