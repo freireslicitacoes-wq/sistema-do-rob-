@@ -57,6 +57,26 @@ function optionalNonNegativeInteger(value, field) {
   return value;
 }
 
+function parseByteRange(header, size) {
+  if (!header) return null;
+  const match = /^bytes=(\\d*)-(\\d*)$/.exec(header.trim());
+  if (!match || (!match[1] && !match[2]) || size <= 0) return false;
+  let start;
+  let end;
+  if (!match[1]) {
+    const suffix = Number(match[2]);
+    if (!Number.isSafeInteger(suffix) || suffix <= 0) return false;
+    start = Math.max(0, size - suffix);
+    end = size - 1;
+  } else {
+    start = Number(match[1]);
+    end = match[2] ? Number(match[2]) : size - 1;
+    if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start >= size || end < start) return false;
+    end = Math.min(end, size - 1);
+  }
+  return { start, end };
+}
+
 export function createAppServer({ env = process.env, database = null } = {}) {
   const serviceName = env.SERVICE_NAME || "tiktok-auto-publisher-api";
   const handleIngestion = createIngestionHandler({ database, env });
@@ -372,13 +392,28 @@ export function createAppServer({ env = process.env, database = null } = {}) {
             send(response, 404, { error: "clip_not_found", message: "Arquivo de corte inválido." });
             return;
           }
-          response.writeHead(200, {
+          const range = parseByteRange(request.headers.range, info.size);
+          if (range === false) {
+            response.writeHead(416, {
+              "content-range": `bytes */${info.size}`,
+              "accept-ranges": "bytes",
+              "cache-control": "no-store",
+              "x-content-type-options": "nosniff"
+            });
+            response.end();
+            return;
+          }
+          const start = range ? range.start : 0;
+          const end = range ? range.end : info.size - 1;
+          response.writeHead(range ? 206 : 200, {
             "content-type": "video/mp4",
-            "content-length": info.size,
+            "content-length": end - start + 1,
+            ...(range ? { "content-range": `bytes ${start}-${end}/${info.size}` } : {}),
+            "accept-ranges": "bytes",
             "cache-control": "no-store",
             "x-content-type-options": "nosniff"
           });
-          createReadStream(clipPath).pipe(response);
+          createReadStream(clipPath, range ? { start, end } : {}).pipe(response);
         } catch (error) {
           if (error.code === "ENOENT" || error.code === "ENOTDIR") {
             send(response, 404, { error: "clip_not_found", message: "Arquivo de corte não encontrado." });
