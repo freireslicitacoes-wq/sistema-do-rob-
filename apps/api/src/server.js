@@ -59,7 +59,7 @@ function optionalNonNegativeInteger(value, field) {
 
 function parseByteRange(header, size) {
   if (!header) return null;
-  const match = /^bytes=(\\d*)-(\\d*)$/.exec(header.trim());
+  const match = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
   if (!match || (!match[1] && !match[2]) || size <= 0) return false;
   let start;
   let end;
