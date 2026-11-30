@@ -87,7 +87,39 @@ services:
       - "127.0.0.1:3000:3000"
     volumes:
       - tapai_media_data:/data/media
+      - tapai_clips_data:/data/clips:ro
+
+  clip-worker:
+    profiles: ["clips"]
+    build:
+      context: ../..
+      dockerfile: apps/clipper/Dockerfile
+    container_name: tapai-clip-worker
+    restart: unless-stopped
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+    environment:
+      DATABASE_URL: postgresql://tapai:${POSTGRES_PASSWORD:-local_dev_only_change_me}@postgres:5432/tiktok_auto_publisher
+      CLIP_WORKER_ID: tapai-clip-worker
+      MEDIA_STORAGE_DIR: /data/media
+      CLIPS_STORAGE_DIR: /data/clips
+      CHOPIFY_DIR: /opt/chopify
+      CHOPIFY_PYTHON: /opt/chopify/.venv/bin/python
+      CHOPIFY_MODELS_DIR: /data/models
+      CHOPIFY_ASR_THREADS: "1"
+      CHOPIFY_ASR_COPIES: "1"
+      CHOPIFY_ASR_PARTS: "1"
+    volumes:
+      - tapai_media_data:/data/media:ro
+      - tapai_clips_data:/data/clips
+      - tapai_chopify_models_data:/data/models
+    mem_limit: 1800m
+    cpus: 1.5
+    pids_limit: 256
 
 volumes:
   tapai_postgres_data:
   tapai_media_data:
+  tapai_clips_data:
+  tapai_chopify_models_data:

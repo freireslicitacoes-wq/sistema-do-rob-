@@ -14,8 +14,8 @@ class PreflightTests(unittest.TestCase):
    self.assertFalse(report["ready"])
    self.assertEqual(report["status"],"not_ready")
    self.assertFalse(report["checks"]["chopify_entrypoint"]["available"])
-   self.assertTrue((base/"media").is_dir())
-   self.assertTrue((base/"clips").is_dir())
+   self.assertFalse((base/"media").exists())
+   self.assertFalse((base/"clips").exists())
    self.assertIn("não instala",report["note"])
 
  def test_engine_files_are_detected(self):

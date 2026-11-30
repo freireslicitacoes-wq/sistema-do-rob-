@@ -7,6 +7,7 @@ import { pipeline } from "node:stream/promises";
 import Busboy from "busboy";
 import { parsePublicGoogleDriveLink } from "./google-drive.js";
 import { createStorageManager } from "./storage.js";
+import { downloadExternalVideo } from "./external-video.js";
 
 const VIDEO_EXTENSIONS = new Set([".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"]);
 const DRIVE_HOSTS = new Set(["drive.google.com", "www.drive.google.com", "drive.usercontent.google.com"]);
@@ -192,6 +193,36 @@ export function createIngestionHandler({ database, env = process.env } = {}) {
       }
       return true;
     }
+    if (request.method === "POST" && pathname === "/api/media-assets/import-external-url") {
+      if (!database) { response.writeHead(503); response.end(JSON.stringify({ error: "database_not_configured" })); return true; }
+      let body = "";
+      for await (const chunk of request) {
+        body += chunk;
+        if (Buffer.byteLength(body) > 16 * 1024) throw Object.assign(new Error("Requisição acima de 16 KB."), { statusCode: 413 });
+      }
+      let data;
+      try { data = JSON.parse(body || "{}"); } catch { throw Object.assign(new Error("JSON inválido."), { statusCode: 400 }); }
+      if (data.authorized !== true) throw Object.assign(new Error("Confirme que você tem autorização para baixar e processar este vídeo."), { statusCode: 400 });
+      if (typeof data.url !== "string" || data.url.length > 2000) throw Object.assign(new Error("Informe um link HTTPS válido com até 2.000 caracteres."), { statusCode: 400 });
+      await mkdir(directory, { recursive: true });
+      if (storage) await storage.assertImportAllowed();
+      const tempPath = join(directory, ".external-" + randomUUID());
+      try {
+        const downloaded = await downloadExternalVideo(data.url, tempPath, maxBytes);
+        const name = safeName(data.filename || downloaded.name);
+        const item = await persistAsset({
+          tempPath, name, sourceType: "authorized_url", sourceReference: data.url,
+          directory, database, maxBytes
+        });
+        response.writeHead(201, { "content-type": "application/json; charset=utf-8" });
+        response.end(JSON.stringify({ item, message: "Vídeo importado para a biblioteca. Você pode criar uma fila de cortes em seguida." }));
+      } catch (error) {
+        await rm(tempPath, { force: true });
+        throw error;
+      }
+      return true;
+    }
+
     return false;
   };
 }

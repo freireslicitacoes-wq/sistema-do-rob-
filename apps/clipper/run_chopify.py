@@ -15,6 +15,27 @@ from pathlib import Path
 VIDEO_EXTENSIONS = {".mp4", ".mov", ".m4v", ".webm", ".mkv", ".avi"}
 
 
+def validate_clip(path: Path) -> dict:
+    """Reject empty, unreadable, or non-video exports before queue completion."""
+    if not path.is_file() or path.stat().st_size < 1024:
+        return {"valid": False, "reason": "arquivo ausente ou pequeno demais"}
+    try:
+        checked = subprocess.run(
+            ["ffprobe", "-v", "error", "-show_entries",
+             "format=duration:stream=codec_type", "-of", "json", str(path)],
+            capture_output=True, text=True, timeout=30, check=False,
+        )
+        if checked.returncode != 0:
+            return {"valid": False, "reason": "ffprobe não conseguiu ler o vídeo"}
+        metadata = json.loads(checked.stdout or "{}")
+        has_video = any(stream.get("codec_type") == "video"
+                        for stream in metadata.get("streams", []))
+        duration = float(metadata.get("format", {}).get("duration") or 0)
+        return {"valid": has_video and duration > 0, "duration_seconds": duration}
+    except (OSError, subprocess.TimeoutExpired, ValueError, TypeError):
+        return {"valid": False, "reason": "falha ao validar o arquivo exportado"}
+
+
 def run_job(source: Path, media_root: Path, output_root: Path, chopify_dir: Path,
             python_executable: str, max_clips: int, min_score: float,
             preferred_len: str | None = None, timeout_seconds: int = 6 * 60 * 60) -> dict:
@@ -45,7 +66,7 @@ def run_job(source: Path, media_root: Path, output_root: Path, chopify_dir: Path
 
     command = [
         python_executable, str(entrypoint), str(source),
-        "--no-input", "--aspect", "9:16", "--device", "cpu",
+        "--no-input", "--aspect", "9:16", "--device", "cpu", "--asr", "parakeet",
         "--max-clips", str(max_clips), "--min-score", str(min_score),
         "--out", str(exports), "--projects-dir", str(projects),
         "--workdir", str(work), "--action", "all",
@@ -57,9 +78,12 @@ def run_job(source: Path, media_root: Path, output_root: Path, chopify_dir: Path
         command, cwd=engine, capture_output=True, text=True,
         timeout=timeout_seconds, check=False,
     )
-    clips = sorted(str(path) for path in exports.glob("*.mp4") if path.is_file())
+    candidates = sorted(path for path in exports.glob("*.mp4") if path.is_file())
+    validation = {str(path): validate_clip(path) for path in candidates}
+    clips = [name for name, check in validation.items() if check.get("valid")]
     result = {
         "status": "succeeded" if completed.returncode == 0 and clips else "failed",
+        "validation": validation,
         "source": str(source),
         "output_dir": str(exports),
         "clips": clips,

@@ -41,9 +41,15 @@ def run_preflight(chopify_dir: Path, python_executable: str, media_root: Path, o
     }
     for label,path in [("media_root",media_root),("output_root",output_root)]:
         try:
-            path.mkdir(parents=True,exist_ok=True)
-            usage=shutil.disk_usage(path)
-            checks[label]={"available":True,"path":str(path.resolve()),"free_bytes":usage.free,"total_bytes":usage.total}
+            probe = path.expanduser()
+            while not probe.exists() and probe != probe.parent:
+                probe = probe.parent
+            if not probe.is_dir():
+                raise OSError("Nenhuma pasta existente encontrada para verificar o armazenamento.")
+            usage=shutil.disk_usage(probe)
+            checks[label]={"available":True,"path":str(path),"directory_exists":path.is_dir(),
+                           "checked_existing_parent":str(probe.resolve()),
+                           "free_bytes":usage.free,"total_bytes":usage.total}
         except OSError as exc:
             checks[label]={"available":False,"path":str(path),"error":str(exc)[:300]}
     required=["python","chopify_directory","chopify_entrypoint","requirements_file","ffmpeg","ffprobe","python_dependencies","media_root","output_root"]

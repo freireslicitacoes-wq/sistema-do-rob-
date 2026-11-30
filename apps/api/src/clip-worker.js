@@ -11,11 +11,17 @@ export function createClipWorker({
   if (!database?.query) throw new Error("database.query é obrigatório.");
 
   async function claimNext() {
+    const availableEngines = Object.entries(engines)
+      .filter(([, engine]) => engine?.validated === true && typeof engine.run === "function")
+      .map(([name]) => name);
+    if (availableEngines.length === 0) return null;
+
     const token = randomUUID();
     const result = await database.query(
       `WITH candidate AS (
          SELECT id FROM clip_jobs
           WHERE status = 'queued'
+            AND primary_engine = ANY($4::text[])
           ORDER BY created_at, id
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -36,9 +42,21 @@ export function createClipWorker({
        )
        SELECT claimed.*, (SELECT id FROM attempt) AS attempt_id
          FROM claimed`,
-      [workerId, token, leaseSeconds]
+      [workerId, token, leaseSeconds, availableEngines]
     );
     return result.rows[0] || null;
+  }
+
+  async function heartbeat(job) {
+    const result = await database.query(
+      `UPDATE clip_jobs
+          SET lease_expires_at = now() + ($3::text || ' seconds')::interval,
+              heartbeat_at = now(), updated_at = now()
+        WHERE id = $1::uuid AND lease_token = $2::uuid AND status = 'running'
+        RETURNING id`,
+      [job.id, job.lease_token, leaseSeconds]
+    );
+    return result.rows.length === 1;
   }
 
   async function finish(job, outcome) {
@@ -84,21 +102,47 @@ export function createClipWorker({
       return { status: "needs_attention", job_id: job.id, reason: "primary_engine_unavailable" };
     }
 
+    const controller = new AbortController();
+    let leaseLost = false;
+    let heartbeatInProgress = false;
+    const heartbeatTimer = setInterval(async () => {
+      if (heartbeatInProgress || leaseLost) return;
+      heartbeatInProgress = true;
+      try {
+        if (!await heartbeat(job)) {
+          leaseLost = true;
+          controller.abort(new Error("O worker perdeu a propriedade desta tarefa."));
+        }
+      } catch {
+        // A falha ao renovar torna a propriedade incerta: interrompe o motor e
+        // não grava resultado, evitando concluir uma tarefa possivelmente retomada.
+        leaseLost = true;
+        controller.abort(new Error("Não foi possível confirmar a propriedade da tarefa."));
+      } finally {
+        heartbeatInProgress = false;
+      }
+    }, Math.max(1000, Math.floor(leaseSeconds * 1000 / 3)));
+
     try {
       const outcome = await engine.run({
         job_id: job.id,
         source_asset_id: job.source_asset_id,
         max_clips: job.max_clips,
         min_score: Number(job.min_score),
-        options: job.options || {}
+        options: job.options || {},
+        signal: controller.signal
       });
+      if (leaseLost) return { status: "lease_lost", job_id: job.id };
       const saved = await finish(job, outcome);
       return { status: saved ? (outcome.status === "succeeded" ? "review_pending" : "needs_attention") : "lease_lost", job_id: job.id };
     } catch (error) {
+      if (leaseLost) return { status: "lease_lost", job_id: job.id };
       const saved = await finish(job, { status: "failed", message: error?.message || "Falha não identificada no motor." });
       return { status: saved ? "needs_attention" : "lease_lost", job_id: job.id };
+    } finally {
+      clearInterval(heartbeatTimer);
     }
   }
 
-  return { claimNext, runOnce };
+  return { claimNext, heartbeat, runOnce };
 }

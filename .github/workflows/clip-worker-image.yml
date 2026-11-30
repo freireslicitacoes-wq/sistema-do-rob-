@@ -1,0 +1,62 @@
+name: Clip worker image
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - "apps/api/**"
+      - "apps/clipper/**"
+      - "infra/postgres/docker-compose.yml"
+      - ".github/workflows/clip-worker-image.yml"
+
+permissions:
+  contents: read
+
+jobs:
+  build-clip-worker:
+    name: Build isolated Chopify worker image
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+
+      - name: Build worker image without publishing
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          file: apps/clipper/Dockerfile
+          push: false
+          load: true
+          tags: tapai-clip-worker:ci
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      - name: Smoke-test isolated image contents
+        run: |
+          docker run --rm --entrypoint sh tapai-clip-worker:ci -ec '
+            node --version
+            /opt/chopify/.venv/bin/python --version
+            ffmpeg -version >/dev/null
+            ffprobe -version >/dev/null
+            test -f /opt/chopify/chopify.py
+            test -f /app/apps/clipper/run_chopify.py
+            test "$(git -C /opt/chopify rev-parse HEAD)" = "9363aa42b447f098eb1be8fa46b80a3c9d8c7285"
+            echo "Worker image smoke test passed; no video was processed."
+          '
+
+      - name: Verify clip worker is opt-in in Compose
+        run: |
+          default_services="$(docker compose -f infra/postgres/docker-compose.yml config --services)"
+          if printf '%s\\n' "$default_services" | grep -qx "clip-worker"; then
+            echo "clip-worker must not start in the default Compose profile." >&2
+            exit 1
+          fi
+          docker compose -f infra/postgres/docker-compose.yml --profile clips config --services | grep -qx "clip-worker"
+          echo "Clip worker is available only with the explicit clips profile."
+
+      - name: Confirm build did not publish an image
+        run: echo "Worker image build validated; no image was pushed or deployed."
