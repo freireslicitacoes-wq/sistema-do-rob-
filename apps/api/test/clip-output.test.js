@@ -58,12 +58,22 @@ test("clip preview rejects invalid and unsatisfiable byte ranges", async () => {
   }));
 });
 
-test("clip preview rejects a path that resolves outside the clips storage root", async () => {
+test("clip preview rejects a path that resolves outside the clips storage root", async (t) => {
   await fixture(async ({ root, clips }) => {
     const outside = join(root, "outside.mp4");
     await writeFile(outside, "private");
     const link = join(clips, "escape.mp4");
-    await symlink(outside, link);
+
+    try {
+      await symlink(outside, link);
+    } catch (error) {
+      if (process.platform === "win32" && ["EPERM", "EACCES", "ENOTSUP"].includes(error.code)) {
+        t.skip("Windows nao permitiu criar symlink neste ambiente.");
+        return;
+      }
+      throw error;
+    }
+
     const database = { query: async () => ({ rows: [{ result_summary: { clips: [link] } }] }) };
     const app = createAppServer({ database, env: { CLIPS_STORAGE_DIR: clips } });
     await withServer(app, async base => {
@@ -73,7 +83,6 @@ test("clip preview rejects a path that resolves outside the clips storage root",
     });
   });
 });
-
 test("clip preview returns 404 for a missing clip index", async () => {
   await fixture(async ({ app }) => withServer(app, async base => {
     const response = await fetch(`${base}/api/clip-jobs/${jobId}/clips/1`);
