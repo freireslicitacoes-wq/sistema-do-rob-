@@ -135,7 +135,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         send(response, 200, { upload: result });
         return;
       }
-      if (request.method === "GET" && url.pathname === "/api/tiktok/uploads") {
+      if (request.method === "GET" && url.pathname === "/api/tiktok/uploads" && database) {
         const result = await database.query(
           `SELECT id, media_asset_id, publish_id, status, tiktok_status, created_at, updated_at
              FROM tiktok_uploads
