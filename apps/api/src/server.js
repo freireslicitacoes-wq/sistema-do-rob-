@@ -342,7 +342,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         send(response, 200, { job: result.rows[0] }); return;
       }
 
-      const clipOutputMatch = url.pathname.match(/^\\/api\\/clip-jobs\\/([0-9a-f-]{36})\\/clips\\/(\\d+)$/i);
+      const clipOutputMatch = url.pathname.match(/^\/api\/clip-jobs\/([0-9a-f-]{36})\/clips\/(\\d+)$/i);
       if (request.method === "GET" && clipOutputMatch) {
         const clipIndex = Number(clipOutputMatch[2]);
         if (!Number.isSafeInteger(clipIndex) || clipIndex < 0) {
