@@ -48,5 +48,15 @@ jobs:
             echo "Worker image smoke test passed; no video was processed."
           '
 
+      - name: Verify clip worker is opt-in in Compose
+        run: |
+          default_services="$(docker compose -f infra/postgres/docker-compose.yml config --services)"
+          if printf '%s\\n' "$default_services" | grep -qx "clip-worker"; then
+            echo "clip-worker must not start in the default Compose profile." >&2
+            exit 1
+          fi
+          docker compose -f infra/postgres/docker-compose.yml --profile clips config --services | grep -qx "clip-worker"
+          echo "Clip worker is available only with the explicit clips profile."
+
       - name: Confirm build did not publish an image
         run: echo "Worker image build validated; no image was pushed or deployed."
