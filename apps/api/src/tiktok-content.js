@@ -56,10 +56,17 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
     const file = await stat(path);
     if (!file.size || file.size !== Number(asset.file_size_bytes)) throw Object.assign(new Error("O tamanho do arquivo não confere com o cadastro da biblioteca."), { statusCode: 409 });
     const ext = extname(asset.original_name || "").toLowerCase();
-    const mime = asset.mime_type || (ext === ".mov" ? "video/quicktime" : ext === ".webm" ? "video/webm" : "video/mp4");
-    if (!["video/mp4","video/quicktime","video/webm","video/x-msvideo"].includes(mime)) {
-      throw Object.assign(new Error("Formato de vídeo não suportado para envio."), { statusCode: 415 });
+    const allowedFormats = {
+      ".mp4": "video/mp4",
+      ".m4v": "video/mp4",
+      ".mov": "video/quicktime",
+      ".webm": "video/webm"
+    };
+    const expectedMime = allowedFormats[ext];
+    if (!expectedMime || (asset.mime_type && asset.mime_type !== expectedMime)) {
+      throw Object.assign(new Error("Formato não aceito pelo TikTok para envio. Use MP4, MOV ou WebM com o tipo de arquivo correspondente."), { statusCode: 415 });
     }
+    const mime = expectedMime;
 
     const token = await oauth.getAccessToken();
     const chunkSize = file.size <= MAX_CHUNK ? file.size : MAX_CHUNK;
