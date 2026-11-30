@@ -11,11 +11,17 @@ export function createClipWorker({
   if (!database?.query) throw new Error("database.query é obrigatório.");
 
   async function claimNext() {
+    const availableEngines = Object.entries(engines)
+      .filter(([, engine]) => engine?.validated === true && typeof engine.run === "function")
+      .map(([name]) => name);
+    if (availableEngines.length === 0) return null;
+
     const token = randomUUID();
     const result = await database.query(
       `WITH candidate AS (
          SELECT id FROM clip_jobs
           WHERE status = 'queued'
+            AND primary_engine = ANY($4::text[])
           ORDER BY created_at, id
           FOR UPDATE SKIP LOCKED
           LIMIT 1
@@ -36,7 +42,7 @@ export function createClipWorker({
        )
        SELECT claimed.*, (SELECT id FROM attempt) AS attempt_id
          FROM claimed`,
-      [workerId, token, leaseSeconds]
+      [workerId, token, leaseSeconds, availableEngines]
     );
     return result.rows[0] || null;
   }
