@@ -42,7 +42,7 @@ export function createTikTokOAuth({ database, env = process.env }) {
   }
   const configured = Boolean(database && clientKey && clientSecret && encryptionKey &&
     redirectUri.startsWith("http://localhost:") && !/[?#]/.test(redirectUri));
-  const requestedScopes = (env.TIKTOK_SCOPES || "user.info.basic,video.upload").split(",").map(x => x.trim()).filter(Boolean).join(",");
+  const requestedScopes = "user.info.basic,video.upload";
   const readyMessage = "Integração TikTok não configurada. Configure as variáveis TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET e TIKTOK_TOKEN_ENCRYPTION_KEY no ambiente local da API.";
 
   async function start(response) {
@@ -109,7 +109,7 @@ export function createTikTokOAuth({ database, env = process.env }) {
       [tokenData.open_id, sealed.ciphertext, sealed.iv, sealed.tag, tokenData.scope || consumed.rows[0].requested_scopes,
        Number(tokenData.expires_in || 7200), Number(tokenData.refresh_expires_in || 15552000)]
     );
-    html(response, 200, "TikTok conectado", "Sua conta TikTok foi conectada e os tokens foram armazenados criptografados no servidor local.");
+    response.writeHead(303, { location: "/?tiktok=connected", "cache-control": "no-store" }); response.end();
   }
 
   async function status() {
