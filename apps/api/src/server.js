@@ -129,6 +129,13 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         return;
       }
 
+      const tiktokRefreshMatch = url.pathname.match(/^\/api\/tiktok\/uploads\/([0-9a-f-]{36})\/refresh-status$/i);
+      if (request.method === "POST" && tiktokRefreshMatch) {
+        const result = await tiktokContent.refreshUploadStatus(tiktokRefreshMatch[1]);
+        send(response, 200, { upload: result });
+        return;
+      }
+
       if (!database) {
         send(response, 503, { error: "database_not_configured", message: "Banco de dados não configurado." });
         return;
