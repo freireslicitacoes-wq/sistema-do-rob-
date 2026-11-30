@@ -79,3 +79,54 @@ test("worker heartbeat reports lost ownership without changing another worker le
     lease_token: "22222222-2222-4222-8222-222222222222"
   }), false);
 });
+
+test("worker renews its lease while a long engine run is active", async () => {
+  const job = {
+    id: "11111111-1111-4111-8111-111111111111",
+    lease_token: "22222222-2222-4222-8222-222222222222",
+    primary_engine: "chopify", source_asset_id: "33333333-3333-4333-8333-333333333333",
+    attempt_count: 1, max_clips: 1, min_score: "8.0", options: {}
+  };
+  const calls = [];
+  const database = { query: async (sql, values) => {
+    calls.push({ sql, values });
+    if (sql.includes("FOR UPDATE SKIP LOCKED")) return { rows: [job] };
+    if (sql.includes("lease_expires_at = now()")) return { rows: [{ id: job.id }] };
+    return { rows: [{ id: job.id }] };
+  }};
+  const worker = createClipWorker({
+    database, leaseSeconds: 1,
+    engines: { chopify: { validated: true, run: async () => {
+      await new Promise(resolve => setTimeout(resolve, 1100));
+      return { status: "succeeded", clips: ["/safe/clip.mp4"] };
+    }}}
+  });
+  const result = await worker.runOnce();
+  assert.equal(result.status, "review_pending");
+  assert.ok(calls.some(call => call.sql.includes("lease_expires_at = now()")), "heartbeat should renew the lease during processing");
+});
+
+test("worker does not save engine output after heartbeat confirms lease loss", async () => {
+  const job = {
+    id: "11111111-1111-4111-8111-111111111111",
+    lease_token: "22222222-2222-4222-8222-222222222222",
+    primary_engine: "chopify", source_asset_id: "33333333-3333-4333-8333-333333333333",
+    attempt_count: 1, max_clips: 1, min_score: "8.0", options: {}
+  };
+  const calls = [];
+  const database = { query: async (sql, values) => {
+    calls.push({ sql, values });
+    if (sql.includes("FOR UPDATE SKIP LOCKED")) return { rows: [job] };
+    if (sql.includes("lease_expires_at = now()")) return { rows: [] };
+    return { rows: [{ id: job.id }] };
+  }};
+  const worker = createClipWorker({
+    database, leaseSeconds: 1,
+    engines: { chopify: { validated: true, run: async ({ signal }) => new Promise((resolve, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    })}}
+  });
+  const result = await worker.runOnce();
+  assert.equal(result.status, "lease_lost");
+  assert.equal(calls.some(call => call.sql.includes("SET status = $3")), false, "lost worker must not write a completion");
+});
