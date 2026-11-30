@@ -195,7 +195,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         return;
       }
 
-      const cancelClipJobMatch = url.pathname.match(/^\\/api\\/clip-jobs\\/([0-9a-f-]{36})\\/cancel$/i);
+      const cancelClipJobMatch = url.pathname.match(/^\/api\/clip-jobs\/([0-9a-f-]{36})\/cancel$/i);
       if (request.method === "POST" && cancelClipJobMatch) {
         const result = await database.query(
           `UPDATE clip_jobs SET status = 'cancelled', updated_at = now()
