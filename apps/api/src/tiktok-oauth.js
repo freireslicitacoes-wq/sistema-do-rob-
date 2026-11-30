@@ -42,7 +42,7 @@ export function createTikTokOAuth({ database, env = process.env }) {
   }
   const configured = Boolean(database && clientKey && clientSecret && encryptionKey &&
     redirectUri.startsWith("http://localhost:") && !/[?#]/.test(redirectUri));
-  const requestedScopes = (env.TIKTOK_SCOPES || "user.info.basic").split(",").map(x => x.trim()).filter(Boolean).join(",");
+  const requestedScopes = (env.TIKTOK_SCOPES || "user.info.basic,video.upload").split(",").map(x => x.trim()).filter(Boolean).join(",");
   const readyMessage = "Integração TikTok não configurada. Configure as variáveis TIKTOK_CLIENT_KEY, TIKTOK_CLIENT_SECRET e TIKTOK_TOKEN_ENCRYPTION_KEY no ambiente local da API.";
 
   async function start(response) {
