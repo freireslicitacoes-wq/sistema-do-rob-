@@ -29,7 +29,7 @@ test("worker does not activate an unvalidated primary or fallback engine", async
   assert.equal(result.status, "needs_attention");
   assert.equal(fallbackCalled, false);
   assert.match(calls[0].sql, /FOR UPDATE SKIP LOCKED/);
-  assert.match(calls[1].sql, /needs_attention/);
+  assert.equal(calls[1].values[2], "needs_attention");
 });
 
 test("worker sends a validated primary output to review_pending", async () => {
