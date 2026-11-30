@@ -41,6 +41,18 @@ export function createClipWorker({
     return result.rows[0] || null;
   }
 
+  async function heartbeat(job) {
+    const result = await database.query(
+      `UPDATE clip_jobs
+          SET lease_expires_at = now() + ($3::text || ' seconds')::interval,
+              heartbeat_at = now(), updated_at = now()
+        WHERE id = $1::uuid AND lease_token = $2::uuid AND status = 'running'
+        RETURNING id`,
+      [job.id, job.lease_token, leaseSeconds]
+    );
+    return result.rows.length === 1;
+  }
+
   async function finish(job, outcome) {
     const success = outcome?.status === "succeeded" &&
       Array.isArray(outcome.clips) && outcome.clips.length > 0;
@@ -100,5 +112,5 @@ export function createClipWorker({
     }
   }
 
-  return { claimNext, runOnce };
+  return { claimNext, heartbeat, runOnce };
 }
