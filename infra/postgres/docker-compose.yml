@@ -58,8 +58,6 @@ services:
       - /migrations/010_tiktok_upload_tracking.sql
       - -f
       - /migrations/011_tiktok_upload_status.sql
-      - -f
-      - /migrations/012_clip_worker_leases.sql
 
   api:
     build:
