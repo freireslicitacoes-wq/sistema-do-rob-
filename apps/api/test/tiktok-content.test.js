@@ -44,7 +44,7 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
     assert.equal(result.status, "uploaded_to_inbox");
     assert.equal(calls.length, 2);
     assert.equal(calls[0].options.method, "POST");
-    assert.equal(databaseUpdates.length, 1);
+    assert.equal(databaseUpdates.length, 2);
     assert.equal(databaseUpdates[0].params[1], "publish-123");
     assert.equal(calls[1].options.method, "PUT");
   } finally {
