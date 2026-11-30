@@ -54,6 +54,8 @@ services:
       - /migrations/008_clip_engine_registry.sql
       - -f
       - /migrations/009_tiktok_oauth.sql
+      - -f
+      - /migrations/010_tiktok_upload_tracking.sql
 
   api:
     build:
