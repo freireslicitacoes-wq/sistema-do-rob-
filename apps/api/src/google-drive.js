@@ -13,7 +13,7 @@ export function parsePublicGoogleDriveLink(value) {
   }
 
   let fileId = null;
-  const pathMatch = url.pathname.match(/^\/file\/d\/([a-zA-Z0-9_-]{10,})\/?$/);
+  const pathMatch = url.pathname.match(/^\/file\/d\/([a-zA-Z0-9_-]{10,})(?:\/view)?\/?$/);
   if (pathMatch) fileId = pathMatch[1];
   if (!fileId && url.pathname === "/open") {
     const queryId = url.searchParams.get("id");
