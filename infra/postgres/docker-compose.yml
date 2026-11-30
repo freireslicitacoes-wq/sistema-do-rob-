@@ -90,6 +90,7 @@ services:
       - tapai_clips_data:/data/clips:ro
 
   clip-worker:
+    profiles: ["clips"]
     build:
       context: ../..
       dockerfile: apps/clipper/Dockerfile
