@@ -62,60 +62,122 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
       ".mov": "video/quicktime",
       ".webm": "video/webm"
     };
-    const expectedMime = allowedFormats[ext];
-    if (!expectedMime || (asset.mime_type && asset.mime_type !== expectedMime)) {
+    const mime = allowedFormats[ext];
+    if (!mime || (asset.mime_type && asset.mime_type !== mime)) {
       throw Object.assign(new Error("Formato não aceito pelo TikTok para envio. Use MP4, MOV ou WebM com o tipo de arquivo correspondente."), { statusCode: 415 });
     }
-    const mime = expectedMime;
 
-    const token = await oauth.getAccessToken();
-    const chunkSize = file.size <= MAX_CHUNK ? file.size : MAX_CHUNK;
-    if (file.size > MAX_CHUNK && chunkSize < MIN_CHUNK) throw new Error("Tamanho de bloco inválido.");
-    const totalChunks = Math.ceil(file.size / chunkSize);
-    const initialized = await apiJson(API, token, {
-      source_info: { source: "FILE_UPLOAD", video_size: file.size, chunk_size: chunkSize, total_chunk_count: totalChunks }
-    });
-    const publishId = initialized.publish_id;
-    const uploadUrl = initialized.upload_url;
-    if (!publishId || typeof publishId !== "string" || publishId.length > 64 ||
-        !uploadUrl || typeof uploadUrl !== "string" || uploadUrl.length > 2048) {
-      throw Object.assign(new Error("O TikTok retornou dados incompletos para o envio."), { statusCode: 502 });
-    }
-    const parsedUpload = new URL(uploadUrl);
-    if (parsedUpload.protocol !== "https:" || parsedUpload.hostname !== "open-upload.tiktokapis.com") {
-      throw Object.assign(new Error("O TikTok retornou um endereço de envio inesperado."), { statusCode: 502 });
-    }
+    const account = await database.query(
+      "SELECT open_id FROM tiktok_accounts ORDER BY connected_at DESC LIMIT 1"
+    );
+    const openId = account.rows[0]?.open_id;
+    if (!openId) throw Object.assign(new Error("Nenhuma conta TikTok conectada."), { statusCode: 409 });
+    const token = await oauth.getAccessToken(openId);
 
-    for (let index = 0; index < totalChunks; index++) {
-      const start = index * chunkSize;
-      const end = Math.min(file.size, start + chunkSize) - 1;
-      const length = end - start + 1;
-      const response = await fetch(uploadUrl, {
-        method: "PUT",
-        headers: {
-          "content-type": mime,
-          "content-length": String(length),
-          "content-range": `bytes ${start}-${end}/${file.size}`
-        },
-        body: createReadStream(path, { start, end }),
-        duplex: "half",
-        redirect: "error",
-        signal: AbortSignal.timeout(120000)
-      });
-      if (![201, 206].includes(response.status) || (index === totalChunks - 1 && response.status !== 201)) {
-        const detail = (await response.text().catch(() => "")).slice(0, 300);
-        const error = new Error("O TikTok não confirmou o envio do vídeo. HTTP " + response.status + (detail ? " — " + detail : ""));
-        error.statusCode = response.status === 429 ? 429 : 502;
-        throw error;
+    // Reserva atômica: limita a cinco envios em 24h e evita duplicar o mesmo vídeo.
+    const reservation = await database.query(
+      `WITH lock AS MATERIALIZED (
+         SELECT pg_advisory_xact_lock(731904221)
+       ), recent AS MATERIALIZED (
+         SELECT count(*)::int AS total
+           FROM tiktok_uploads
+          WHERE open_id=$1 AND created_at > now()-interval '24 hours'
+            AND status IN ('reserved','uploaded_to_inbox')
+       ), duplicate AS MATERIALIZED (
+         SELECT EXISTS (
+           SELECT 1 FROM tiktok_uploads
+            WHERE open_id=$1 AND media_asset_id=$2::uuid
+              AND created_at > now()-interval '24 hours'
+              AND status IN ('reserved','uploaded_to_inbox')
+         ) AS found
+       )
+       INSERT INTO tiktok_uploads(media_asset_id,open_id,status)
+       SELECT $2::uuid,$1,'reserved'
+         FROM recent,duplicate,lock
+        WHERE recent.total < 5 AND NOT duplicate.found
+       RETURNING id`,
+      [openId, asset.id]
+    );
+    if (!reservation.rows.length) {
+      const usage = await database.query(
+        `SELECT count(*) FILTER (WHERE status IN ('reserved','uploaded_to_inbox'))::int AS recent,
+                EXISTS (SELECT 1 FROM tiktok_uploads
+                         WHERE open_id=$1 AND media_asset_id=$2::uuid
+                           AND created_at > now()-interval '24 hours'
+                           AND status IN ('reserved','uploaded_to_inbox')) AS duplicate
+           FROM tiktok_uploads
+          WHERE open_id=$1 AND created_at > now()-interval '24 hours'`,
+        [openId, asset.id]
+      );
+      if (usage.rows[0]?.duplicate) {
+        throw Object.assign(new Error("Este vídeo já foi enviado à caixa do TikTok nas últimas 24 horas. Evitei um envio duplicado."), { statusCode: 409 });
       }
+      if (Number(usage.rows[0]?.recent || 0) >= 5) {
+        throw Object.assign(new Error("Limite de segurança atingido: já existem cinco envios reservados ou enviados nas últimas 24 horas. Aguarde a liberação antes de enviar mais vídeos."), { statusCode: 429 });
+      }
+      throw Object.assign(new Error("Não foi possível reservar este envio. Tente novamente mais tarde."), { statusCode: 503 });
     }
-    return {
-      asset_id: asset.id,
-      video_name: asset.original_name,
-      publish_id: publishId,
-      status: "uploaded_to_inbox",
-      message: "Vídeo enviado à caixa de entrada do TikTok. Abra a notificação no TikTok para revisar e concluir a publicação."
-    };
+    const reservationId = reservation.rows[0].id;
+
+    try {
+      const chunkSize = file.size <= MAX_CHUNK ? file.size : MAX_CHUNK;
+      if (file.size > MAX_CHUNK && chunkSize < MIN_CHUNK) throw new Error("Tamanho de bloco inválido.");
+      const totalChunks = Math.ceil(file.size / chunkSize);
+      const initialized = await apiJson(API, token, {
+        source_info: { source: "FILE_UPLOAD", video_size: file.size, chunk_size: chunkSize, total_chunk_count: totalChunks }
+      });
+      const publishId = initialized.publish_id;
+      const uploadUrl = initialized.upload_url;
+      if (!publishId || typeof publishId !== "string" || publishId.length > 64 ||
+          !uploadUrl || typeof uploadUrl !== "string" || uploadUrl.length > 2048) {
+        throw Object.assign(new Error("O TikTok retornou dados incompletos para o envio."), { statusCode: 502 });
+      }
+      const parsedUpload = new URL(uploadUrl);
+      if (parsedUpload.protocol !== "https:" || parsedUpload.hostname !== "open-upload.tiktokapis.com") {
+        throw Object.assign(new Error("O TikTok retornou um endereço de envio inesperado."), { statusCode: 502 });
+      }
+
+      for (let index = 0; index < totalChunks; index++) {
+        const start = index * chunkSize;
+        const end = Math.min(file.size, start + chunkSize) - 1;
+        const length = end - start + 1;
+        const response = await fetch(uploadUrl, {
+          method: "PUT",
+          headers: {
+            "content-type": mime,
+            "content-length": String(length),
+            "content-range": `bytes ${start}-${end}/${file.size}`
+          },
+          body: createReadStream(path, { start, end }),
+          duplex: "half",
+          redirect: "error",
+          signal: AbortSignal.timeout(120000)
+        });
+        if (![201, 206].includes(response.status) || (index === totalChunks - 1 && response.status !== 201)) {
+          const detail = (await response.text().catch(() => "")).slice(0, 300);
+          const error = new Error("O TikTok não confirmou o envio do vídeo. HTTP " + response.status + (detail ? " — " + detail : ""));
+          error.statusCode = response.status === 429 ? 429 : 502;
+          throw error;
+        }
+      }
+      await database.query(
+        "UPDATE tiktok_uploads SET publish_id=$2,status='uploaded_to_inbox',updated_at=now() WHERE id=$1::uuid",
+        [reservationId, publishId]
+      );
+      return {
+        asset_id: asset.id,
+        video_name: asset.original_name,
+        publish_id: publishId,
+        status: "uploaded_to_inbox",
+        message: "Vídeo enviado à caixa de entrada do TikTok. Abra a notificação no TikTok para revisar e concluir a publicação."
+      };
+    } catch (error) {
+      await database.query(
+        "UPDATE tiktok_uploads SET status='failed',error_code=$2,updated_at=now() WHERE id=$1::uuid",
+        [reservationId, String(error.statusCode || "upload_failed").slice(0, 80)]
+      ).catch(() => {});
+      throw error;
+    }
   }
   return { uploadDraft };
 }
