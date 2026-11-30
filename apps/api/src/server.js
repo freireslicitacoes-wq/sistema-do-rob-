@@ -122,7 +122,7 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         return;
       }
 
-      const tiktokUploadMatch = url.pathname.match(/^\\/api\\/tiktok\\/assets\\/([0-9a-f-]{36})\\/upload-draft$/i);
+      const tiktokUploadMatch = url.pathname.match(/^\/api\/tiktok\/assets\/([0-9a-f-]{36})\/upload-draft$/i);
       if (request.method === "POST" && tiktokUploadMatch) {
         const result = await tiktokContent.uploadDraft(tiktokUploadMatch[1]);
         send(response, 200, { upload: result });
