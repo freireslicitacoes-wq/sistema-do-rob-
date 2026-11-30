@@ -16,4 +16,8 @@ test("web dashboard has valid JavaScript and all new external-link controls", as
   assert.match(script, /\/api\/media-assets\/import-external-url/);
   assert.match(script, /\/api\/clip-jobs/);
   assert.match(script, /running:"Processando",review_pending:"Aguardando revisão"/);
+  assert.match(script, /Ver cortes e detalhes/);
+  assert.match(script, /\/api\/clip-jobs\//);
+  assert.match(script, /video\.controls=true/);
+  assert.match(script, /Prévia dos cortes — revisão humana necessária/);
 });
