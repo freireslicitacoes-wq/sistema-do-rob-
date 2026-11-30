@@ -13,6 +13,10 @@ test("web dashboard has valid JavaScript and all new external-link controls", as
   for (const id of ["externalForm", "externalUrl", "externalAuthorized", "externalButton", "clipJobsPanel", "clipJobsList", "refreshClipJobs"]) {
     assert.match(html, new RegExp(`id=["']${id}["']`), `missing dashboard element: ${id}`);
   }
+  assert.match(html, /id=["']uploadForm["']/);
+  assert.match(script, /\$\("uploadForm"\)\.addEventListener\("submit"/);
+  assert.match(script, /request\.upload\.addEventListener\("progress"/);
+  assert.match(script, /Este vídeo já está cadastrado na biblioteca/);
   assert.match(script, /\/api\/media-assets\/import-external-url/);
   assert.match(script, /\/api\/clip-jobs/);
   assert.match(script, /running:"Processando",review_pending:"Aguardando revisão"/);
