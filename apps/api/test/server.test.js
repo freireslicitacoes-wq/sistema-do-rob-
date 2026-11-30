@@ -24,7 +24,7 @@ test("GET /health reports API and unconfigured database", async () => {
 });
 
 test("unknown routes return 404", async () => {
-  await withServer(createAppServer(), async (base) => {
+  await withServer(createAppServer({ database: { query: async () => ({ rows: [] }) } }), async (base) => {
     const response = await fetch(`${base}/missing`);
     assert.equal(response.status, 404);
     assert.equal((await response.json()).error, "not_found");
