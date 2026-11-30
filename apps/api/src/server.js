@@ -135,6 +135,16 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         send(response, 200, { upload: result });
         return;
       }
+      if (request.method === "GET" && url.pathname === "/api/tiktok/uploads") {
+        const result = await database.query(
+          `SELECT id, media_asset_id, publish_id, status, tiktok_status, created_at, updated_at
+             FROM tiktok_uploads
+            ORDER BY created_at DESC LIMIT 100`
+        );
+        send(response, 200, { items: result.rows });
+        return;
+      }
+
 
       if (!database) {
         send(response, 503, { error: "database_not_configured", message: "Banco de dados não configurado." });
