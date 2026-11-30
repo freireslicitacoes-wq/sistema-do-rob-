@@ -96,19 +96,46 @@ export function createClipWorker({
       return { status: "needs_attention", job_id: job.id, reason: "primary_engine_unavailable" };
     }
 
+    const controller = new AbortController();
+    let leaseLost = false;
+    let heartbeatInProgress = false;
+    const heartbeatTimer = setInterval(async () => {
+      if (heartbeatInProgress || leaseLost) return;
+      heartbeatInProgress = true;
+      try {
+        if (!await heartbeat(job)) {
+          leaseLost = true;
+          controller.abort(new Error("O worker perdeu a propriedade desta tarefa."));
+        }
+      } catch {
+        // A falha ao renovar torna a propriedade incerta: interrompe o motor e
+        // não grava resultado, evitando concluir uma tarefa possivelmente retomada.
+        leaseLost = true;
+        controller.abort(new Error("Não foi possível confirmar a propriedade da tarefa."));
+      } finally {
+        heartbeatInProgress = false;
+      }
+    }, Math.max(1000, Math.floor(leaseSeconds * 1000 / 3)));
+    heartbeatTimer.unref?.();
+
     try {
       const outcome = await engine.run({
         job_id: job.id,
         source_asset_id: job.source_asset_id,
         max_clips: job.max_clips,
         min_score: Number(job.min_score),
-        options: job.options || {}
+        options: job.options || {},
+        signal: controller.signal
       });
+      if (leaseLost) return { status: "lease_lost", job_id: job.id };
       const saved = await finish(job, outcome);
       return { status: saved ? (outcome.status === "succeeded" ? "review_pending" : "needs_attention") : "lease_lost", job_id: job.id };
     } catch (error) {
+      if (leaseLost) return { status: "lease_lost", job_id: job.id };
       const saved = await finish(job, { status: "failed", message: error?.message || "Falha não identificada no motor." });
       return { status: saved ? "needs_attention" : "lease_lost", job_id: job.id };
+    } finally {
+      clearInterval(heartbeatTimer);
     }
   }
 
