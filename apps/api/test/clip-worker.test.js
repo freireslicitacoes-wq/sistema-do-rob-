@@ -53,3 +53,29 @@ test("worker sends a validated primary output to review_pending", async () => {
   assert.match(calls[1].sql, /lease_token = \$2::uuid/);
   assert.equal(calls[1].values[2], "review_pending");
 });
+
+test("worker heartbeat extends only the lease still owned by its token", async () => {
+  const calls = [];
+  const database = { query: async (sql, values) => {
+    calls.push({ sql, values });
+    return { rows: [{ id: values[0] }] };
+  }};
+  const worker = createClipWorker({ database, leaseSeconds: 120 });
+  const job = {
+    id: "11111111-1111-4111-8111-111111111111",
+    lease_token: "22222222-2222-4222-8222-222222222222"
+  };
+  assert.equal(await worker.heartbeat(job), true);
+  assert.match(calls[0].sql, /lease_token = \$2::uuid/);
+  assert.match(calls[0].sql, /lease_expires_at = now\(\)/);
+  assert.deepEqual(calls[0].values, [job.id, job.lease_token, 120]);
+});
+
+test("worker heartbeat reports lost ownership without changing another worker lease", async () => {
+  const database = { query: async () => ({ rows: [] }) };
+  const worker = createClipWorker({ database });
+  assert.equal(await worker.heartbeat({
+    id: "11111111-1111-4111-8111-111111111111",
+    lease_token: "22222222-2222-4222-8222-222222222222"
+  }), false);
+});
