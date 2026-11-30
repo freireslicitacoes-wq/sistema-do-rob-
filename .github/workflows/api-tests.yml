@@ -57,6 +57,7 @@ jobs:
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/006_system_alerts.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/007_operations_manager.sql
           psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/008_clip_engine_registry.sql
+          psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -f infra/postgres/migrations/009_tiktok_oauth.sql
       - name: Install API dependencies
         working-directory: apps/api
         run: npm install --ignore-scripts
