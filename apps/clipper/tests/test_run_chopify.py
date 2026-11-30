@@ -27,8 +27,14 @@ class ChopifyAdapterTests(unittest.TestCase):
     @patch("run_chopify.subprocess.run")
     def test_invokes_chopify_in_vertical_mode_and_returns_exports(self, mocked):
         def fake_run(command, **kwargs):
+            if command[0] == "ffprobe":
+                return type("Result", (), {
+                    "returncode": 0,
+                    "stdout": '{"format":{"duration":"12.5"},"streams":[{"codec_type":"video"}]}',
+                    "stderr": ""
+                })()
             export_dir = Path(command[command.index("--out") + 1])
-            (export_dir / "clip-01.mp4").write_bytes(b"clip")
+            (export_dir / "clip-01.mp4").write_bytes(b"x" * 2048)
             return type("Result", (), {"returncode": 0, "stdout": "ok", "stderr": ""})()
         mocked.side_effect = fake_run
         result = run_job(self.source, self.media, self.output, self.engine, "python", 3, 8.0)
@@ -37,6 +43,7 @@ class ChopifyAdapterTests(unittest.TestCase):
         self.assertIn("9:16", command)
         self.assertIn("--no-input", command)
         self.assertIn("--device", command)
+        self.assertEqual(command[command.index("--asr") + 1], "parakeet")
         self.assertEqual(len(result["clips"]), 1)
 
     @patch("run_chopify.subprocess.run")
