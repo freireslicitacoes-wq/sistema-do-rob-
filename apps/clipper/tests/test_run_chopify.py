@@ -39,7 +39,7 @@ class ChopifyAdapterTests(unittest.TestCase):
         mocked.side_effect = fake_run
         result = run_job(self.source, self.media, self.output, self.engine, "python", 3, 8.0)
         self.assertEqual(result["status"], "succeeded")
-        command = mocked.call_args.args[0]
+        command = next(call.args[0] for call in mocked.call_args_list if call.args[0][0] == "python")
         self.assertIn("9:16", command)
         self.assertIn("--no-input", command)
         self.assertIn("--device", command)
