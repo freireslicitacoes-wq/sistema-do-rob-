@@ -20,13 +20,18 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
     return new Response(null, { status: 201 });
   };
   try {
-    const database = { query: async () => ({ rows: [{
-      id: "123e4567-e89b-42d3-a456-426614174000",
-      original_name: "video.mp4",
-      storage_reference: "local://" + filename,
-      mime_type: "video/mp4",
-      file_size_bytes: bytes.length
-    }] }) };
+    const database = { query: async (sql) => {
+      if (sql.includes("FROM media_assets")) return { rows: [{
+        id: "123e4567-e89b-42d3-a456-426614174000",
+        original_name: "video.mp4",
+        storage_reference: "local://" + filename,
+        mime_type: "video/mp4",
+        file_size_bytes: bytes.length
+      }] };
+      if (sql.includes("SELECT open_id FROM tiktok_accounts")) return { rows: [{ open_id: "account-123" }] };
+      if (sql.includes("INSERT INTO tiktok_uploads")) return { rows: [{ id: "upload-123" }] };
+      return { rows: [] };
+    } };
     const oauth = { configured: true, getAccessToken: async () => "test-token" };
     const service = createTikTokContent({ database, oauth, directory });
     const result = await service.uploadDraft("123e4567-e89b-42d3-a456-426614174000");
@@ -72,6 +77,66 @@ test("TikTok draft upload rejects AVI because TikTok accepts MP4, MOV, and WebM"
   });
   try {
     await assert.rejects(service.uploadDraft("123e4567-e89b-42d3-a456-426614174000"), /Formato não aceito pelo TikTok/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("TikTok inbox upload blocks a sixth reservation within 24 hours", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "tapai-tiktok-"));
+  const filename = "asset.mp4";
+  const bytes = Buffer.from("test-video-bytes");
+  await writeFile(join(directory, filename), bytes);
+  const database = { query: async (sql) => {
+    if (sql.includes("FROM media_assets")) return { rows: [{
+      id: "123e4567-e89b-42d3-a456-426614174000",
+      original_name: "video.mp4",
+      storage_reference: "local://" + filename,
+      mime_type: "video/mp4",
+      file_size_bytes: bytes.length
+    }] };
+    if (sql.includes("SELECT open_id FROM tiktok_accounts")) return { rows: [{ open_id: "account-123" }] };
+    if (sql.includes("INSERT INTO tiktok_uploads")) return { rows: [] };
+    if (sql.includes("count(*) FILTER")) return { rows: [{ recent: 5, duplicate: false }] };
+    return { rows: [] };
+  } };
+  const service = createTikTokContent({
+    database,
+    oauth: { configured: true, getAccessToken: async () => "token" },
+    directory
+  });
+  try {
+    await assert.rejects(service.uploadDraft("123e4567-e89b-42d3-a456-426614174000"), /cinco envios/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
+test("TikTok inbox upload blocks duplicate asset within 24 hours", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "tapai-tiktok-"));
+  const filename = "asset.mp4";
+  const bytes = Buffer.from("test-video-bytes");
+  await writeFile(join(directory, filename), bytes);
+  const database = { query: async (sql) => {
+    if (sql.includes("FROM media_assets")) return { rows: [{
+      id: "123e4567-e89b-42d3-a456-426614174000",
+      original_name: "video.mp4",
+      storage_reference: "local://" + filename,
+      mime_type: "video/mp4",
+      file_size_bytes: bytes.length
+    }] };
+    if (sql.includes("SELECT open_id FROM tiktok_accounts")) return { rows: [{ open_id: "account-123" }] };
+    if (sql.includes("INSERT INTO tiktok_uploads")) return { rows: [] };
+    if (sql.includes("count(*) FILTER")) return { rows: [{ recent: 1, duplicate: true }] };
+    return { rows: [] };
+  } };
+  const service = createTikTokContent({
+    database,
+    oauth: { configured: true, getAccessToken: async () => "token" },
+    directory
+  });
+  try {
+    await assert.rejects(service.uploadDraft("123e4567-e89b-42d3-a456-426614174000"), /envio duplicado/);
   } finally {
     await rm(directory, { recursive: true, force: true });
   }
