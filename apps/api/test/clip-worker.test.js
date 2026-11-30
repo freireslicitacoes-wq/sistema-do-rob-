@@ -7,7 +7,7 @@ test("worker leaves queue idle when no job is available", async () => {
   assert.deepEqual(await worker.runOnce(), { status: "idle" });
 });
 
-test("worker does not activate an unvalidated primary or fallback engine", async () => {
+test("worker does not claim a job when its primary engine is unvalidated, even if a fallback is validated", async () => {
   const calls = [];
   const job = {
     id: "11111111-1111-4111-8111-111111111111",
@@ -17,7 +17,9 @@ test("worker does not activate an unvalidated primary or fallback engine", async
   };
   const database = { query: async (sql, values) => {
     calls.push({ sql, values });
-    if (sql.includes("FOR UPDATE SKIP LOCKED")) return { rows: [job] };
+    if (sql.includes("FOR UPDATE SKIP LOCKED")) {
+      return values[3].includes(job.primary_engine) ? { rows: [job] } : { rows: [] };
+    }
     return { rows: [{ id: job.id }] };
   }};
   let fallbackCalled = false;
@@ -26,10 +28,11 @@ test("worker does not activate an unvalidated primary or fallback engine", async
     engines: { peakcut: { validated: true, run: async () => { fallbackCalled = true; } } }
   });
   const result = await worker.runOnce();
-  assert.equal(result.status, "needs_attention");
+  assert.deepEqual(result, { status: "idle" });
   assert.equal(fallbackCalled, false);
-  assert.match(calls[0].sql, /FOR UPDATE SKIP LOCKED/);
-  assert.equal(calls[1].values[2], "needs_attention");
+  assert.equal(calls.length, 1, "an unvalidated primary must not be claimed or completed");
+  assert.match(calls[0].sql, /primary_engine = ANY\(\$4::text\[\]\)/);
+  assert.deepEqual(calls[0].values[3], ["peakcut"]);
 });
 
 test("worker sends a validated primary output to review_pending", async () => {
