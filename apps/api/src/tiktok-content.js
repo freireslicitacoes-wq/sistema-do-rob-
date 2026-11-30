@@ -80,12 +80,12 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
          SELECT pg_advisory_xact_lock(731904221)
        ), recent AS MATERIALIZED (
          SELECT count(*)::int AS total
-           FROM tiktok_uploads
+           FROM tiktok_uploads CROSS JOIN lock
           WHERE open_id=$1 AND created_at > now()-interval '24 hours'
             AND status IN ('reserved','uploaded_to_inbox')
        ), duplicate AS MATERIALIZED (
          SELECT EXISTS (
-           SELECT 1 FROM tiktok_uploads
+           SELECT 1 FROM tiktok_uploads CROSS JOIN lock
             WHERE open_id=$1 AND media_asset_id=$2::uuid
               AND created_at > now()-interval '24 hours'
               AND status IN ('reserved','uploaded_to_inbox')
@@ -119,6 +119,7 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
     }
     const reservationId = reservation.rows[0].id;
 
+    let initializedAtTikTok = false;
     try {
       const chunkSize = file.size <= MAX_CHUNK ? file.size : MAX_CHUNK;
       if (file.size > MAX_CHUNK && chunkSize < MIN_CHUNK) throw new Error("Tamanho de bloco inválido.");
@@ -128,6 +129,7 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
       });
       const publishId = initialized.publish_id;
       const uploadUrl = initialized.upload_url;
+      initializedAtTikTok = Boolean(publishId);
       if (!publishId || typeof publishId !== "string" || publishId.length > 64 ||
           !uploadUrl || typeof uploadUrl !== "string" || uploadUrl.length > 2048) {
         throw Object.assign(new Error("O TikTok retornou dados incompletos para o envio."), { statusCode: 502 });
@@ -172,10 +174,14 @@ export function createTikTokContent({ database, oauth, directory = "./var/media"
         message: "Vídeo enviado à caixa de entrada do TikTok. Abra a notificação no TikTok para revisar e concluir a publicação."
       };
     } catch (error) {
-      await database.query(
-        "UPDATE tiktok_uploads SET status='failed',error_code=$2,updated_at=now() WHERE id=$1::uuid",
-        [reservationId, String(error.statusCode || "upload_failed").slice(0, 80)]
-      ).catch(() => {});
+      // Se o TikTok já criou o publish_id, mantemos a reserva por segurança:
+      // uma falha de rede/DB não pode liberar uma tentativa potencialmente aceita.
+      if (!initializedAtTikTok) {
+        await database.query(
+          "UPDATE tiktok_uploads SET status='failed',error_code=$2,updated_at=now() WHERE id=$1::uuid",
+          [reservationId, String(error.statusCode || "upload_failed").slice(0, 80)]
+        ).catch(() => {});
+      }
       throw error;
     }
   }
