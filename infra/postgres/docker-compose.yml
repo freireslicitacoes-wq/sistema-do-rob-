@@ -78,7 +78,7 @@ services:
       TIKTOK_CLIENT_SECRET: ${TIKTOK_CLIENT_SECRET:-}
       TIKTOK_REDIRECT_URI: ${TIKTOK_REDIRECT_URI:-http://localhost:3000/api/tiktok/oauth/callback}
       TIKTOK_TOKEN_ENCRYPTION_KEY: ${TIKTOK_TOKEN_ENCRYPTION_KEY:-}
-      TIKTOK_SCOPES: ${TIKTOK_SCOPES:-user.info.basic}
+      TIKTOK_SCOPES: ${TIKTOK_SCOPES:-user.info.basic,video.upload}
     ports:
       - "127.0.0.1:3000:3000"
     volumes:
