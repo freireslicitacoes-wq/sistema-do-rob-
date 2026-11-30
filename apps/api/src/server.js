@@ -1,5 +1,7 @@
 import { createServer } from "node:http";
-import { readFile } from "node:fs/promises";
+import { createReadStream } from "node:fs";
+import { readFile, realpath, stat } from "node:fs/promises";
+import { isAbsolute, relative, sep } from "node:path";
 import { createIngestionHandler } from "./ingestion.js";
 import { createStorageManager } from "./storage.js";
 import { createStorageCleanupScheduler } from "./storage-scheduler.js";
@@ -148,66 +150,6 @@ export function createAppServer({ env = process.env, database = null } = {}) {
 
       if (!database) {
         send(response, 503, { error: "database_not_configured", message: "Banco de dados não configurado." });
-        return;
-      }
-
-      if (request.method === "GET" && url.pathname === "/api/clip-jobs") {
-        const result = await database.query(
-          `SELECT j.id, j.source_asset_id, ma.original_name, j.status,
-                  j.primary_engine, j.fallback_engine, j.active_engine,
-                  j.max_clips, j.min_score, j.last_error, j.created_at,
-                  j.started_at, j.finished_at
-             FROM clip_jobs j
-             JOIN media_assets ma ON ma.id = j.source_asset_id
-            ORDER BY j.created_at DESC
-            LIMIT 100`
-        );
-        send(response, 200, { items: result.rows });
-        return;
-      }
-
-      if (request.method === "POST" && url.pathname === "/api/clip-jobs") {
-        const body = await readJson(request);
-        const assetId = requiredString(body.media_asset_id, "media_asset_id", 36);
-        if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(assetId)) {
-          send(response, 400, { error: "invalid_media_asset_id", message: "Identificador do vídeo inválido." });
-          return;
-        }
-        const maxClips = body.max_clips === undefined ? 5 : body.max_clips;
-        const minScore = body.min_score === undefined ? 8 : body.min_score;
-        if (!Number.isInteger(maxClips) || maxClips < 1 || maxClips > 50 ||
-            typeof minScore !== "number" || !Number.isFinite(minScore) || minScore < 0 || minScore > 10) {
-          send(response, 400, { error: "invalid_clip_options", message: "Informe de 1 a 50 cortes e uma pontuação mínima entre 0 e 10." });
-          return;
-        }
-        const result = await database.query(
-          `INSERT INTO clip_jobs (source_asset_id, max_clips, min_score)
-           SELECT id, $2, $3 FROM media_assets WHERE id = $1::uuid
-           RETURNING id, source_asset_id, status, primary_engine, fallback_engine,
-                     max_clips, min_score, created_at`,
-          [assetId, maxClips, minScore]
-        );
-        if (!result.rows.length) {
-          send(response, 404, { error: "media_asset_not_found", message: "Vídeo não encontrado na biblioteca." });
-          return;
-        }
-        send(response, 202, { job: result.rows[0], message: "Trabalho adicionado à fila. O processamento depende da instalação e ativação do motor de cortes." });
-        return;
-      }
-
-      const cancelClipJobMatch = url.pathname.match(/^\/api\/clip-jobs\/([0-9a-f-]{36})\/cancel$/i);
-      if (request.method === "POST" && cancelClipJobMatch) {
-        const result = await database.query(
-          `UPDATE clip_jobs SET status = 'cancelled', updated_at = now()
-            WHERE id = $1::uuid AND status = 'queued'
-            RETURNING id, status`,
-          [cancelClipJobMatch[1]]
-        );
-        if (!result.rows.length) {
-          send(response, 409, { error: "clip_job_not_cancellable", message: "Este trabalho não está mais aguardando na fila." });
-          return;
-        }
-        send(response, 200, { job: result.rows[0] });
         return;
       }
 
@@ -398,6 +340,53 @@ export function createAppServer({ env = process.env, database = null } = {}) {
         );
         if (!result.rows.length) { send(response, 404, { error: "clip_job_not_found", message: "Trabalho não encontrado." }); return; }
         send(response, 200, { job: result.rows[0] }); return;
+      }
+
+      const clipOutputMatch = url.pathname.match(/^\\/api\\/clip-jobs\\/([0-9a-f-]{36})\\/clips\\/(\\d+)$/i);
+      if (request.method === "GET" && clipOutputMatch) {
+        const clipIndex = Number(clipOutputMatch[2]);
+        if (!Number.isSafeInteger(clipIndex) || clipIndex < 0) {
+          send(response, 404, { error: "clip_not_found", message: "Corte não encontrado." });
+          return;
+        }
+        const result = await database.query(
+          "SELECT result_summary FROM clip_jobs WHERE id=$1::uuid",
+          [clipOutputMatch[1]]
+        );
+        const clips = result.rows[0]?.result_summary?.clips;
+        const storedPath = Array.isArray(clips) ? clips[clipIndex] : null;
+        if (typeof storedPath !== "string" || !storedPath.toLowerCase().endsWith(".mp4")) {
+          send(response, 404, { error: "clip_not_found", message: "Corte ainda não disponível." });
+          return;
+        }
+        try {
+          const clipRoot = await realpath(env.CLIPS_STORAGE_DIR || "/data/clips");
+          const clipPath = await realpath(storedPath);
+          const rel = relative(clipRoot, clipPath);
+          if (!rel || rel === ".." || rel.startsWith(".." + sep) || isAbsolute(rel)) {
+            send(response, 404, { error: "clip_not_found", message: "Corte não encontrado no armazenamento permitido." });
+            return;
+          }
+          const info = await stat(clipPath);
+          if (!info.isFile()) {
+            send(response, 404, { error: "clip_not_found", message: "Arquivo de corte inválido." });
+            return;
+          }
+          response.writeHead(200, {
+            "content-type": "video/mp4",
+            "content-length": info.size,
+            "cache-control": "no-store",
+            "x-content-type-options": "nosniff"
+          });
+          createReadStream(clipPath).pipe(response);
+        } catch (error) {
+          if (error.code === "ENOENT" || error.code === "ENOTDIR") {
+            send(response, 404, { error: "clip_not_found", message: "Arquivo de corte não encontrado." });
+            return;
+          }
+          throw error;
+        }
+        return;
       }
 
       if (request.method === "POST" && clipJobMatch && clipJobMatch[2] === "/cancel") {
