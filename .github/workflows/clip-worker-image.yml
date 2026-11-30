@@ -30,9 +30,23 @@ jobs:
           context: .
           file: apps/clipper/Dockerfile
           push: false
+          load: true
           tags: tapai-clip-worker:ci
           cache-from: type=gha
           cache-to: type=gha,mode=max
+
+      - name: Smoke-test isolated image contents
+        run: |
+          docker run --rm --entrypoint sh tapai-clip-worker:ci -ec '
+            node --version
+            /opt/chopify/.venv/bin/python --version
+            ffmpeg -version >/dev/null
+            ffprobe -version >/dev/null
+            test -f /opt/chopify/chopify.py
+            test -f /app/apps/clipper/run_chopify.py
+            test "$(git -C /opt/chopify rev-parse HEAD)" = "9363aa42b447f098eb1be8fa46b80a3c9d8c7285"
+            echo "Worker image smoke test passed; no video was processed."
+          '
 
       - name: Confirm build did not publish an image
         run: echo "Worker image build validated; no image was pushed or deployed."
