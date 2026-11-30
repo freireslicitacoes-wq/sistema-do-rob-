@@ -12,6 +12,7 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
   await writeFile(join(directory, filename), bytes);
   const originalFetch = globalThis.fetch;
   const calls = [];
+  const databaseUpdates = [];
   globalThis.fetch = async (url, options) => {
     calls.push({ url: String(url), options });
     if (options.method === "POST") {
@@ -20,7 +21,7 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
     return new Response(null, { status: 201 });
   };
   try {
-    const database = { query: async (sql) => {
+    const database = { query: async (sql, params) => {
       if (sql.includes("FROM media_assets")) return { rows: [{
         id: "123e4567-e89b-42d3-a456-426614174000",
         original_name: "video.mp4",
@@ -30,6 +31,10 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
       }] };
       if (sql.includes("SELECT open_id FROM tiktok_accounts")) return { rows: [{ open_id: "account-123" }] };
       if (sql.includes("INSERT INTO tiktok_uploads")) return { rows: [{ id: "upload-123" }] };
+      if (sql.includes("UPDATE tiktok_uploads SET publish_id")) {
+        databaseUpdates.push({ sql, params });
+        return { rows: [] };
+      }
       return { rows: [] };
     } };
     const oauth = { configured: true, getAccessToken: async () => "test-token" };
@@ -39,6 +44,8 @@ test("TikTok draft upload transfers a local asset to the inbox endpoint", async 
     assert.equal(result.status, "uploaded_to_inbox");
     assert.equal(calls.length, 2);
     assert.equal(calls[0].options.method, "POST");
+    assert.equal(databaseUpdates.length, 1);
+    assert.equal(databaseUpdates[0].params[1], "publish-123");
     assert.equal(calls[1].options.method, "PUT");
   } finally {
     globalThis.fetch = originalFetch;
