@@ -52,3 +52,27 @@ test("TikTok draft upload refuses assets outside local storage", async () => {
   const service = createTikTokContent({ database, oauth: { configured: true, getAccessToken: async () => "token" }, directory: tmpdir() });
   await assert.rejects(service.uploadDraft("123e4567-e89b-42d3-a456-426614174000"), /não está armazenado localmente/);
 });
+
+test("TikTok draft upload rejects AVI because TikTok accepts MP4, MOV, and WebM", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "tapai-tiktok-"));
+  const filename = "asset.avi";
+  const bytes = Buffer.from("test-video-bytes");
+  await writeFile(join(directory, filename), bytes);
+  const database = { query: async () => ({ rows: [{
+    id: "123e4567-e89b-42d3-a456-426614174000",
+    original_name: "video.avi",
+    storage_reference: "local://" + filename,
+    mime_type: "video/x-msvideo",
+    file_size_bytes: bytes.length
+  }] }) };
+  const service = createTikTokContent({
+    database,
+    oauth: { configured: true, getAccessToken: async () => "token" },
+    directory
+  });
+  try {
+    await assert.rejects(service.uploadDraft("123e4567-e89b-42d3-a456-426614174000"), /Formato não aceito pelo TikTok/);
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
